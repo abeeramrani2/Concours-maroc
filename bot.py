@@ -1,9 +1,8 @@
 import json
 import os
 import re
-import sys
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -14,6 +13,7 @@ LIST_URL = BASE_URL + "/offre/public"
 STATE_FILE = "sent_ids.json"
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+HEADERS = {"User-Agent": "ConcoursMarocBot/1.0 (public recruitment monitoring)"}
 
 MONTHS = {
     "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5,
@@ -30,8 +30,7 @@ class CompetitionParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if tag == "a":
-            attrs = dict(attrs)
-            href = attrs.get("href", "")
+            href = dict(attrs).get("href", "")
             if "/offre/show/id/" in href:
                 self.current_href = urljoin(BASE_URL, href)
                 self.current_text = []
@@ -50,6 +49,33 @@ class CompetitionParser(HTMLParser):
             self.current_href = None
             self.current_text = []
 
+class DetailTextParser(HTMLParser):
+    SKIP_TAGS = {"script", "style", "nav", "footer", "header", "noscript"}
+    BLOCK_TAGS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP_TAGS:
+            self.skip_depth += 1
+        elif not self.skip_depth and tag in self.BLOCK_TAGS:
+            self.parts.append("\\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP_TAGS and self.skip_depth:
+            self.skip_depth -= 1
+        elif not self.skip_depth and tag in self.BLOCK_TAGS:
+            self.parts.append("\\n")
+
+    def handle_data(self, data):
+        if not self.skip_depth:
+            value = " ".join(data.split())
+            if value:
+                self.parts.append(value)
+
 def normalize(value):
     import unicodedata
     return "".join(c for c in unicodedata.normalize("NFD", value.lower())
@@ -58,7 +84,7 @@ def normalize(value):
 def deadline_is_active(text):
     normalized = normalize(text)
     match = re.search(
-        r"limite de depot\s*:\s*(\d{1,2})\s+([a-z]+)\s+(\d{4})",
+        r"limite de depot\\s*:\\s*(\\d{1,2})\\s+([a-z]+)\\s+(\\d{4})",
         normalized
     )
     if not match:
@@ -71,6 +97,34 @@ def deadline_is_active(text):
         return date(int(year), month, int(day)) >= date.today()
     except ValueError:
         return True
+
+def get_detail_text(url):
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=30)
+        response.raise_for_status()
+        parser = DetailTextParser()
+        parser.feed(response.text)
+        text = re.sub(r"\\s+", " ", " ".join(parser.parts)).strip()
+        return text[:1000]
+    except requests.RequestException as exc:
+        print(f"Impossible de lire le détail de {url}: {exc}")
+        return ""
+
+def translate_to_arabic(text):
+    if not text:
+        return ""
+    try:
+        response = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "ar", "dt": "t", "q": text[:1200]},
+            timeout=25,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return "".join(part[0] for part in data[0] if part and part[0]).strip()
+    except (requests.RequestException, ValueError, TypeError, IndexError) as exc:
+        print(f"Traduction arabe indisponible: {exc}")
+        return ""
 
 def telegram_send(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -88,17 +142,12 @@ def main():
     if not BOT_TOKEN or not CHAT_ID:
         raise SystemExit("Configuration manquante : TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID.")
 
-    response = requests.get(
-        LIST_URL,
-        headers={"User-Agent": "ConcoursMarocBot/1.0 (public recruitment monitoring)"},
-        timeout=40,
-    )
+    response = requests.get(LIST_URL, headers=HEADERS, timeout=40)
     response.raise_for_status()
 
     parser = CompetitionParser()
     parser.feed(response.text)
 
-    # Keep the first occurrence of each official announcement URL.
     announcements = {}
     for url, title in parser.items:
         announcements[url] = title
@@ -118,19 +167,30 @@ def main():
     new_items = [
         (url, title) for url, title in announcements.items()
         if url not in sent and deadline_is_active(title)
-    ]
-    new_items = new_items[:5]
+    ][:5]
+
+    # GitHub schedule is in UTC. Morocco is UTC+1 in the normal period:
+    # 12:00 Morocco corresponds to 11:00 UTC.
+    utc_hour = datetime.now(timezone.utc).hour
+    include_bilingual_summary = utc_hour >= 11
 
     print(f"Annonces détectées : {len(announcements)}")
     print(f"Nouvelles annonces avec délai non expiré : {len(new_items)}")
+    print(f"Descriptif bilingue activé : {include_bilingual_summary}")
 
     for url, title in reversed(new_items):
-        message = (
-            "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\n\n"
-            f"{title}\n\n"
-            f"🔗 Consulter l'annonce officielle :\n{url}\n\n"
-            "Source : alwadifa-maroc.com"
-        )
+        message = "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
+        message += f"🇫🇷 FRANÇAIS\\n{title}"
+        if include_bilingual_summary:
+            detail = get_detail_text(url)
+            french_text = detail if detail else title
+            arabic_text = translate_to_arabic(french_text)
+            message += f"\\n\\n📝 Descriptif :\\n{french_text[:1000]}"
+            if arabic_text:
+                message += f"\\n\\n🇲🇦 العربية\\n{arabic_text[:1000]}"
+            else:
+                message += "\\n\\n🇲🇦 الترجمة العربية غير متاحة مؤقتاً. المرجو الاطلاع على الإعلان الأصلي."
+        message += f"\\n\\n🔗 الإعلان الكامل / Annonce complète :\\n{url}\\n\\nSource : alwadifa-maroc.com"
         telegram_send(message)
         sent.add(url)
         print("Envoyé :", title[:160])
