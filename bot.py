@@ -169,7 +169,7 @@ def make_message(title, url):
 
 
 def prepare_display_text(text):
-    if re.search(r"[\\u0600-\\u06FF]", text):
+    if re.search(r"[\u0600-\u06FF]", text):
         try:
             return get_display(arabic_reshaper.reshape(text))
         except Exception:
@@ -224,10 +224,10 @@ def make_poster(title, details):
     y += 28
 
     fields = [
-        ("ORGANISME", poster_field(details, [r"(?:organisme|établissement|etablissement|administration)\\s*[:：-]\\s*([^.!?]{3,150})"])),
-        ("PROFIL", poster_field(details, [r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces|diplôme requis|diplome requis)\\s*[:：-]\\s*([^.!?]{3,150})"])),
-        ("LIEU", poster_field(details, [r"(?:lieu|ville|localisation)\\s*[:：-]\\s*([^,;.!?]{2,90})"])),
-        ("DATE LIMITE", poster_field(details, [r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\\s*[:：-]?\\s*([^.!?]{3,75})"])),
+        ("ORGANISME", poster_field(details, [r"(?:organisme|établissement|etablissement|administration)\s*[:：-]\s*([^.!?]{3,150})"])),
+        ("PROFIL", poster_field(details, [r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces|diplôme requis|diplome requis)\s*[:：-]\s*([^.!?]{3,150})"])),
+        ("LIEU", poster_field(details, [r"(?:lieu|ville|localisation)\s*[:：-]\s*([^,;.!?]{2,90})"])),
+        ("DATE LIMITE", poster_field(details, [r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\s*[:：-]?\s*([^.!?]{3,75})"])),
     ]
     for label, value in fields:
         if not value or y > 1080:
