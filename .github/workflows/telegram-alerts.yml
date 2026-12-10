@@ -27,7 +27,10 @@ jobs:
           python-version: "3.12"
 
       - name: Installer les dépendances
-        run: |\n          sudo apt-get update\n          sudo apt-get install -y fonts-dejavu-core\n          pip install requests pillow arabic-reshaper python-bidi
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-dejavu-core
+          pip install requests pillow arabic-reshaper python-bidi
 
       - name: Chercher les nouveaux concours et envoyer les alertes
         env:
