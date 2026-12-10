@@ -3,8 +3,8 @@ name: Alertes concours publics Maroc
 on:
   workflow_dispatch:
   schedule:
-    # 08h, 13h et 18h au Maroc (UTC+1 en période normale)
-    - cron: "0 7,12,17 * * *"
+    # 08h, 10h, 12h, 14h, 16h et 18h au Maroc (UTC+1 en période normale)
+    - cron: "0 7,9,11,13,15,17 * * *"
 
 permissions:
   contents: write
