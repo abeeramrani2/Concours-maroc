@@ -151,6 +151,9 @@ def make_message(title, url):
     diplome = extract_field(details, [
         r"(?:diplôme souhaité|diplome souhaite|diplôme exigé|diplome exige|diplôme demandé|diplome demande|diplôme requis|diplome requis|niveau d'études|niveau d'etudes|الشهادة المطلوبة|الدبلوم المطلوب|المستوى الدراسي)\s*[:：-]?\s*([^.!?،؛]{3,150})",
     ])
+    specialite = extract_field(details, [
+        r"(?:spécialité|specialite|spécialisation|specialisation|discipline|domaine de spécialité|domaine de specialite|التخصص|التخصصات)\s*[:：-]?\s*([^.!?،؛]{3,150})",
+    ])
 
     if organisme:
         lines.append(f"🏛️ Organisme : {organisme}")
@@ -158,6 +161,8 @@ def make_message(title, url):
         lines.append(f"👤 Profil : {profil}")
     if diplome:
         lines.append(f"🎓 Diplôme souhaité : {diplome}")
+    if specialite:
+        lines.append(f"🧩 Spécialité : {specialite}")
     if ville:
         lines.append(f"📍 Lieu : {ville}")
     if deadline:
@@ -232,6 +237,7 @@ def make_poster(title, details):
         ("ORGANISME", poster_field(details, [r"(?:organisme|établissement|etablissement|administration)\s*[:：-]\s*([^.!?]{3,150})"])),
         ("PROFIL", poster_field(details, [r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces)\s*[:：-]\s*([^.!?]{3,150})"])),
         ("DIPLÔME SOUHAITÉ", poster_field(details, [r"(?:diplôme souhaité|diplome souhaite|diplôme exigé|diplome exige|diplôme demandé|diplome demande|diplôme requis|diplome requis|niveau d'études|niveau d'etudes|الشهادة المطلوبة|الدبلوم المطلوب|المستوى الدراسي)\s*[:：-]?\s*([^.!?،؛]{3,150})"])),
+        ("SPÉCIALITÉ", poster_field(details, [r"(?:spécialité|specialite|spécialisation|specialisation|discipline|domaine de spécialité|domaine de specialite|التخصص|التخصصات)\s*[:：-]?\s*([^.!?،؛]{3,150})"])),
         ("LIEU", poster_field(details, [r"(?:lieu|ville|localisation)\s*[:：-]\s*([^,;.!?]{2,90})"])),
         ("DATE LIMITE", poster_field(details, [r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\s*[:：-]?\s*([^.!?]{3,75})"])),
     ]
