@@ -215,30 +215,13 @@ def main():
         if url not in sent and deadline_is_active(title)
     ][:5]
 
-    # GitHub schedule is in UTC. Morocco is UTC+1 in the normal period:
-    # 12:00 Morocco corresponds to 11:00 UTC.
-    utc_hour = datetime.now(timezone.utc).hour
-    include_bilingual_summary = utc_hour >= 11
-
-    print(f"Annonces détectées : {len(announcements)}")
-    print(f"Nouvelles annonces avec délai non expiré : {len(new_items)}")
-    print(f"Descriptif bilingue activé : {include_bilingual_summary}")
-
     for url, title in reversed(new_items):
-        message = "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
-        message += f"🇫🇷 FRANÇAIS\\n{title}"
-        if include_bilingual_summary:
-            arabic_text = clean_announcement_text(url) or title
-            french_title = translate_text(title, "fr") or title
-            french_text = translate_text(arabic_text, "fr")
-            message = "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
-            message += f"🇫🇷 FRANÇAIS\\n{french_title}"
-            if french_text:
-                message += f"\\n\\n📝 Descriptif :\\n{short_summary(french_text)}"
-            else:
-                message += "\\n\\n📝 Descriptif français indisponible pour le moment."
-            message += f"\\n\\n🇲🇦 العربية\\n{title}\\n{short_summary(arabic_text)}"
-        message += f"\\n\\n🔗 الإعلان الكامل / Annonce complète :\\n{url}\\n\\nSource : alwadifa-maroc.com"
+        message = (
+            "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
+            f"{title}\\n\\n"
+            f"🔗 Annonce complète :\\n{url}\\n\\n"
+            "Source : alwadifa-maroc.com"
+        )
         telegram_send(message)
         sent.add(url)
         print("Envoyé :", title[:160])
