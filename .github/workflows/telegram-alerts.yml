@@ -27,7 +27,7 @@ jobs:
           python-version: "3.12"
 
       - name: Installer les dépendances
-        run: pip install requests
+        run: pip install requests beautifulsoup4
 
       - name: Chercher les nouveaux concours et envoyer les alertes
         env:
