@@ -9,8 +9,8 @@ from urllib.parse import urljoin
 
 import requests
 
-BASE_URL = "https://www.emploi-public.ma"
-LIST_URL = BASE_URL + "/fr/concours-liste"
+BASE_URL = "https://alwadifa-maroc.com"
+LIST_URL = BASE_URL + "/offre/public"
 STATE_FILE = "sent_ids.json"
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -32,7 +32,7 @@ class CompetitionParser(HTMLParser):
         if tag == "a":
             attrs = dict(attrs)
             href = attrs.get("href", "")
-            if "/concours/details/" in href:
+            if "/offre/show/id/" in href:
                 self.current_href = urljoin(BASE_URL, href)
                 self.current_text = []
 
@@ -105,7 +105,7 @@ def main():
 
     if not announcements:
         raise SystemExit(
-            "Aucune annonce détectée sur le portail officiel. "
+            "Aucune annonce détectée sur Alwadifa-Maroc. "
             "La structure du site a peut-être changé ; aucun message n'a été envoyé."
         )
 
@@ -119,16 +119,17 @@ def main():
         (url, title) for url, title in announcements.items()
         if url not in sent and deadline_is_active(title)
     ]
+    new_items = new_items[:5]
 
     print(f"Annonces détectées : {len(announcements)}")
     print(f"Nouvelles annonces avec délai non expiré : {len(new_items)}")
 
     for url, title in reversed(new_items):
         message = (
-            "📢 NOUVEAU CONCOURS DE RECRUTEMENT PUBLIC – MAROC\n\n"
+            "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\n\n"
             f"{title}\n\n"
             f"🔗 Consulter l'annonce officielle :\n{url}\n\n"
-            "Source : emploi-public.ma"
+            "Source : alwadifa-maroc.com"
         )
         telegram_send(message)
         sent.add(url)
