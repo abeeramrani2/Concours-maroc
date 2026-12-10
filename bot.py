@@ -229,14 +229,15 @@ def main():
         message += f"🇫🇷 FRANÇAIS\\n{title}"
         if include_bilingual_summary:
             arabic_text = clean_announcement_text(url) or title
+            french_title = translate_text(title, "fr") or title
             french_text = translate_text(arabic_text, "fr")
             message = "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
-            message += f"🇫🇷 FRANÇAIS\\n{title}"
+            message += f"🇫🇷 FRANÇAIS\\n{french_title}"
             if french_text:
                 message += f"\\n\\n📝 Descriptif :\\n{short_summary(french_text)}"
             else:
                 message += "\\n\\n📝 Descriptif français indisponible pour le moment."
-            message += f"\\n\\n🇲🇦 العربية\\n{short_summary(arabic_text)}"
+            message += f"\\n\\n🇲🇦 العربية\\n{title}\\n{short_summary(arabic_text)}"
         message += f"\\n\\n🔗 الإعلان الكامل / Annonce complète :\\n{url}\\n\\nSource : alwadifa-maroc.com"
         telegram_send(message)
         sent.add(url)
