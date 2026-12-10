@@ -146,13 +146,18 @@ def make_message(title, url):
         r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\s*[:：-]?\s*([^.!?\n]{3,80})",
     ])
     profil = extract_field(details, [
-        r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces|diplôme requis|diplome requis)\s*[:：-]\s*([^.!?\n]{3,160})",
+        r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces)\s*[:：-]\s*([^.!?\n]{3,160})",
+    ])
+    diplome = extract_field(details, [
+        r"(?:diplôme souhaité|diplome souhaite|diplôme exigé|diplome exige|diplôme demandé|diplome demande|diplôme requis|diplome requis|niveau d'études|niveau d'etudes|الشهادة المطلوبة|الدبلوم المطلوب|المستوى الدراسي)\s*[:：-]?\s*([^.!?،؛]{3,150})",
     ])
 
     if organisme:
         lines.append(f"🏛️ Organisme : {organisme}")
     if profil:
         lines.append(f"👤 Profil : {profil}")
+    if diplome:
+        lines.append(f"🎓 Diplôme souhaité : {diplome}")
     if ville:
         lines.append(f"📍 Lieu : {ville}")
     if deadline:
@@ -225,7 +230,8 @@ def make_poster(title, details):
 
     fields = [
         ("ORGANISME", poster_field(details, [r"(?:organisme|établissement|etablissement|administration)\s*[:：-]\s*([^.!?]{3,150})"])),
-        ("PROFIL", poster_field(details, [r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces|diplôme requis|diplome requis)\s*[:：-]\s*([^.!?]{3,150})"])),
+        ("PROFIL", poster_field(details, [r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces)\s*[:：-]\s*([^.!?]{3,150})"])),
+        ("DIPLÔME SOUHAITÉ", poster_field(details, [r"(?:diplôme souhaité|diplome souhaite|diplôme exigé|diplome exige|diplôme demandé|diplome demande|diplôme requis|diplome requis|niveau d'études|niveau d'etudes|الشهادة المطلوبة|الدبلوم المطلوب|المستوى الدراسي)\s*[:：-]?\s*([^.!?،؛]{3,150})"])),
         ("LIEU", poster_field(details, [r"(?:lieu|ville|localisation)\s*[:：-]\s*([^,;.!?]{2,90})"])),
         ("DATE LIMITE", poster_field(details, [r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\s*[:：-]?\s*([^.!?]{3,75})"])),
     ]
