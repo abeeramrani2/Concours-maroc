@@ -11,5 +11,41 @@ jobs:
         env:
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
-          curl -s "https://api.telegram.org/bot${TOKEN}/getUpdates" > result.json
-          python -c "import json; d=json.load(open('result.json')); [print('CHAT ID:', u['message']['chat']['id']) for u in d.get('result',[]) if 'message' in u and u['message']['chat']['type']=='private']"
+          python - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.error
+
+          token = os.environ.get("TOKEN", "").strip()
+
+          if not token:
+              raise SystemExit("ERREUR : le secret TELEGRAM_BOT_TOKEN est vide ou non transmis.")
+
+          if any(c.isspace() for c in token):
+              raise SystemExit("ERREUR : le secret contient des espaces ou retours à la ligne.")
+
+          url = f"https://api.telegram.org/bot{token}/getUpdates"
+
+          try:
+              with urllib.request.urlopen(url, timeout=20) as response:
+                  data = json.loads(response.read().decode("utf-8"))
+          except urllib.error.HTTPError as e:
+              raise SystemExit(f"Erreur Telegram HTTP {e.code}. Vérifie le token enregistré dans GitHub.")
+          except Exception as e:
+              raise SystemExit(f"Erreur lors de la connexion à Telegram : {type(e).__name__}: {e}")
+
+          if not data.get("ok"):
+              raise SystemExit("Telegram a refusé la requête. Vérifie le token enregistré dans GitHub.")
+
+          found = False
+          for update in data.get("result", []):
+              message = update.get("message", {})
+              chat = message.get("chat", {})
+              if chat.get("type") == "private":
+                  print("CHAT ID:", chat.get("id"))
+                  found = True
+
+          if not found:
+              print("Aucun message trouvé. Ouvre ton bot Telegram et envoie /start, puis relance le workflow.")
+          PY
