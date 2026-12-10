@@ -1,0 +1,145 @@
+import json
+import os
+import re
+import sys
+import time
+from datetime import date
+from html.parser import HTMLParser
+from urllib.parse import urljoin
+
+import requests
+
+BASE_URL = "https://www.emploi-public.ma"
+LIST_URL = BASE_URL + "/fr/concours-liste"
+STATE_FILE = "sent_ids.json"
+BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+MONTHS = {
+    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5,
+    "juin": 6, "juillet": 7, "aout": 8, "septembre": 9,
+    "octobre": 10, "novembre": 11, "decembre": 12,
+}
+
+class CompetitionParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.items = []
+        self.current_href = None
+        self.current_text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            attrs = dict(attrs)
+            href = attrs.get("href", "")
+            if "/concours/details/" in href:
+                self.current_href = urljoin(BASE_URL, href)
+                self.current_text = []
+
+    def handle_data(self, data):
+        if self.current_href:
+            value = " ".join(data.split())
+            if value:
+                self.current_text.append(value)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.current_href:
+            title = " ".join(" ".join(self.current_text).split())
+            if title:
+                self.items.append((self.current_href, title))
+            self.current_href = None
+            self.current_text = []
+
+def normalize(value):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", value.lower())
+                   if unicodedata.category(c) != "Mn")
+
+def deadline_is_active(text):
+    normalized = normalize(text)
+    match = re.search(
+        r"limite de depot\s*:\s*(\d{1,2})\s+([a-z]+)\s+(\d{4})",
+        normalized
+    )
+    if not match:
+        return True
+    day, month_name, year = match.groups()
+    month = MONTHS.get(month_name)
+    if not month:
+        return True
+    try:
+        return date(int(year), month, int(day)) >= date.today()
+    except ValueError:
+        return True
+
+def telegram_send(message):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    response = requests.post(
+        url,
+        json={"chat_id": CHAT_ID, "text": message, "disable_web_page_preview": True},
+        timeout=30,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if not data.get("ok"):
+        raise RuntimeError("Telegram a refusé l'envoi du message.")
+
+def main():
+    if not BOT_TOKEN or not CHAT_ID:
+        raise SystemExit("Configuration manquante : TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID.")
+
+    response = requests.get(
+        LIST_URL,
+        headers={"User-Agent": "ConcoursMarocBot/1.0 (public recruitment monitoring)"},
+        timeout=40,
+    )
+    response.raise_for_status()
+
+    parser = CompetitionParser()
+    parser.feed(response.text)
+
+    # Keep the first occurrence of each official announcement URL.
+    announcements = {}
+    for url, title in parser.items:
+        announcements[url] = title
+
+    if not announcements:
+        raise SystemExit(
+            "Aucune annonce détectée sur le portail officiel. "
+            "La structure du site a peut-être changé ; aucun message n'a été envoyé."
+        )
+
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            sent = set(json.load(f))
+    except (FileNotFoundError, json.JSONDecodeError):
+        sent = set()
+
+    new_items = [
+        (url, title) for url, title in announcements.items()
+        if url not in sent and deadline_is_active(title)
+    ]
+
+    print(f"Annonces détectées : {len(announcements)}")
+    print(f"Nouvelles annonces avec délai non expiré : {len(new_items)}")
+
+    for url, title in reversed(new_items):
+        message = (
+            "📢 NOUVEAU CONCOURS DE RECRUTEMENT PUBLIC – MAROC\n\n"
+            f"{title}\n\n"
+            f"🔗 Consulter l'annonce officielle :\n{url}\n\n"
+            "Source : emploi-public.ma"
+        )
+        telegram_send(message)
+        sent.add(url)
+        print("Envoyé :", title[:160])
+        time.sleep(1)
+
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(sorted(sent), f, ensure_ascii=False, indent=2)
+
+    if not new_items:
+        print("Aucun nouveau concours actif à envoyer.")
+
+if __name__ == "__main__":
+    main()
