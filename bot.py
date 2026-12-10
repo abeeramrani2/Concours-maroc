@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 import requests
+from bs4 import BeautifulSoup
 
 BASE_URL = "https://alwadifa-maroc.com"
 LIST_URL = BASE_URL + "/offre/public"
@@ -49,32 +50,77 @@ class CompetitionParser(HTMLParser):
             self.current_href = None
             self.current_text = []
 
-class DetailTextParser(HTMLParser):
-    SKIP_TAGS = {"script", "style", "nav", "footer", "header", "noscript"}
-    BLOCK_TAGS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr"}
+def clean_announcement_text(url):
+    """Extract only the announcement body, without site navigation or page chrome."""
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=30)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
 
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts = []
-        self.skip_depth = 0
+        for node in soup(["script", "style", "nav", "footer", "header", "noscript", "form"]):
+            node.decompose()
 
-    def handle_starttag(self, tag, attrs):
-        if tag in self.SKIP_TAGS:
-            self.skip_depth += 1
-        elif not self.skip_depth and tag in self.BLOCK_TAGS:
-            self.parts.append("\\n")
+        # Prefer a dedicated article/content container when the site provides one.
+        candidates = soup.select(
+            "article, main, .entry-content, .post-content, .article-content, "
+            ".offer-content, .content-detail, .single-content"
+        )
+        container = max(candidates, key=lambda node: len(node.get_text(" ", strip=True))) if candidates else soup
 
-    def handle_endtag(self, tag):
-        if tag in self.SKIP_TAGS and self.skip_depth:
-            self.skip_depth -= 1
-        elif not self.skip_depth and tag in self.BLOCK_TAGS:
-            self.parts.append("\\n")
+        # Paragraphs preserve the announcement structure and avoid menus/sidebar links.
+        paragraphs = []
+        for node in container.select("p, li"):
+            value = " ".join(node.get_text(" ", strip=True).split())
+            if len(value) >= 35 and value not in paragraphs:
+                paragraphs.append(value)
 
-    def handle_data(self, data):
-        if not self.skip_depth:
-            value = " ".join(data.split())
-            if value:
-                self.parts.append(value)
+        if not paragraphs:
+            raw = " ".join(container.get_text(" ", strip=True).split())
+            # Remove common page furniture if the site has no paragraph markup.
+            for noise in ("تخطي إلى المحتوى الرئيسي", "الرئيسية", "اتصل بنا"):
+                raw = raw.replace(noise, " ")
+            paragraphs = [raw] if raw else []
+
+        # Drop repeated page title/date/view counters; keep the actual announcement text.
+        useful = []
+        for paragraph in paragraphs:
+            if re.search(r"^\\d+\\s+مشاهدة$", paragraph):
+                continue
+            if paragraph not in useful:
+                useful.append(paragraph)
+
+        result = " ".join(useful)
+        result = re.sub(r"\\s+", " ", result).strip()
+        return result[:1800]
+    except requests.RequestException as exc:
+        print(f"Impossible de lire le détail de {url}: {exc}")
+        return ""
+
+def translate_text(text, target_language):
+    if not text:
+        return ""
+    try:
+        response = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={
+                "client": "gtx", "sl": "auto", "tl": target_language,
+                "dt": "t", "q": text[:1800]
+            },
+            timeout=25,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return "".join(part[0] for part in data[0] if part and part[0]).strip()
+    except (requests.RequestException, ValueError, TypeError, IndexError) as exc:
+        print(f"Traduction vers {target_language} indisponible: {exc}")
+        return ""
+
+def short_summary(text, limit=650):
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    shortened = text[:limit].rsplit(" ", 1)[0]
+    return shortened.rstrip("،,;: ") + "…"
 
 def normalize(value):
     import unicodedata
@@ -182,14 +228,15 @@ def main():
         message = "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
         message += f"🇫🇷 FRANÇAIS\\n{title}"
         if include_bilingual_summary:
-            detail = get_detail_text(url)
-            french_text = detail if detail else title
-            arabic_text = translate_to_arabic(french_text)
-            message += f"\\n\\n📝 Descriptif :\\n{french_text[:1000]}"
-            if arabic_text:
-                message += f"\\n\\n🇲🇦 العربية\\n{arabic_text[:1000]}"
+            arabic_text = clean_announcement_text(url) or title
+            french_text = translate_text(arabic_text, "fr")
+            message = "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
+            message += f"🇫🇷 FRANÇAIS\\n{title}"
+            if french_text:
+                message += f"\\n\\n📝 Descriptif :\\n{short_summary(french_text)}"
             else:
-                message += "\\n\\n🇲🇦 الترجمة العربية غير متاحة مؤقتاً. المرجو الاطلاع على الإعلان الأصلي."
+                message += "\\n\\n📝 Descriptif français indisponible pour le moment."
+            message += f"\\n\\n🇲🇦 العربية\\n{short_summary(arabic_text)}"
         message += f"\\n\\n🔗 الإعلان الكامل / Annonce complète :\\n{url}\\n\\nSource : alwadifa-maroc.com"
         telegram_send(message)
         sent.add(url)
