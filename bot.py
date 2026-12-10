@@ -7,6 +7,10 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 import requests
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont
+import arabic_reshaper
+from bidi.algorithm import get_display
 
 BASE_URL = "https://alwadifa-maroc.com"
 LIST_URL = BASE_URL + "/offre/public"
@@ -163,6 +167,114 @@ def make_message(title, url):
     return "\n".join(lines)
 
 
+
+def prepare_display_text(text):
+    if re.search(r"[\\u0600-\\u06FF]", text):
+        try:
+            return get_display(arabic_reshaper.reshape(text))
+        except Exception:
+            return text
+    return text
+
+
+def poster_field(details, patterns):
+    return extract_field(details, patterns)
+
+
+def make_poster(title, details):
+    """Build a clean 4:5 recruitment poster for Facebook."""
+    width, height = 1080, 1350
+    image = Image.new("RGB", (width, height), "#F2F4F7")
+    draw = ImageDraw.Draw(image)
+    regular = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+    def font(size, strong=False):
+        return ImageFont.truetype(bold if strong else regular, size)
+
+    navy, blue, red = "#142B4A", "#315B82", "#C94752"
+    draw.rounded_rectangle((42, 42, 1038, 1308), radius=38, fill="white")
+    draw.rounded_rectangle((42, 42, 1038, 350), radius=38, fill=navy)
+    draw.rectangle((42, 290, 1038, 350), fill=navy)
+    draw.rounded_rectangle((88, 92, 245, 105), radius=6, fill=red)
+    draw.text((88, 145), "CONCOURS PUBLIC", font=font(34, True), fill="white")
+    draw.text((88, 205), "RECRUTEMENT", font=font(58, True), fill="white")
+
+    title = prepare_display_text(title.strip())
+    title_font = font(42, True)
+    lines, current = [], ""
+    for word in title.split():
+        candidate = (current + " " + word).strip()
+        if draw.textbbox((0, 0), candidate, font=title_font)[2] <= 870:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    if len(lines) > 4:
+        lines = lines[:4]
+        lines[-1] = lines[-1].rstrip(" .") + "…"
+
+    y = 405
+    for line in lines:
+        draw.text((90, y), line, font=title_font, fill=navy)
+        y += 62
+    y += 28
+
+    fields = [
+        ("ORGANISME", poster_field(details, [r"(?:organisme|établissement|etablissement|administration)\\s*[:：-]\\s*([^.!?]{3,150})"])),
+        ("PROFIL", poster_field(details, [r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces|diplôme requis|diplome requis)\\s*[:：-]\\s*([^.!?]{3,150})"])),
+        ("LIEU", poster_field(details, [r"(?:lieu|ville|localisation)\\s*[:：-]\\s*([^,;.!?]{2,90})"])),
+        ("DATE LIMITE", poster_field(details, [r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\\s*[:：-]?\\s*([^.!?]{3,75})"])),
+    ]
+    for label, value in fields:
+        if not value or y > 1080:
+            continue
+        draw.rounded_rectangle((88, y, 992, y + 122), radius=18, fill="#F0F3F7")
+        draw.text((120, y + 15), label, font=font(21, True), fill=blue)
+        value = prepare_display_text(value[:100])
+        value_font = font(27)
+        words, row, value_lines = value.split(), "", []
+        for word in words:
+            candidate = (row + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=value_font)[2] <= 820:
+                row = candidate
+            else:
+                if row:
+                    value_lines.append(row)
+                row = word
+        if row:
+            value_lines.append(row)
+        for index, line in enumerate(value_lines[:2]):
+            draw.text((120, y + 53 + index * 34), line, font=value_font, fill=navy)
+        y += 140
+
+    draw.rounded_rectangle((88, 1160, 992, 1240), radius=18, fill=red)
+    draw.text((540, 1200), "DÉTAILS ET CANDIDATURE", font=font(27, True),
+              fill="white", anchor="mm")
+    draw.text((540, 1270), "Source : Alwadifa Maroc", font=font(19),
+              fill="#596579", anchor="mm")
+    output = BytesIO()
+    image.save(output, format="JPEG", quality=90, optimize=True)
+    output.seek(0)
+    return output
+
+
+def telegram_send_photo(photo, caption):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+    response = requests.post(
+        url,
+        data={"chat_id": CHAT_ID, "caption": caption[:1000]},
+        files={"photo": ("concours.jpg", photo, "image/jpeg")},
+        timeout=60,
+    )
+    response.raise_for_status()
+    if not response.json().get("ok"):
+        raise RuntimeError("Telegram a refusé l'envoi de l'affiche.")
+
+
 def telegram_send(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     response = requests.post(
@@ -208,6 +320,9 @@ def main():
     ][:5]
 
     for url, title in reversed(new_items):
+        details = get_detail_text(url)
+        poster = make_poster(title, details)
+        telegram_send_photo(poster, f"📢 {title}")
         telegram_send(make_message(title, url))
         sent.add(url)
         print("Envoyé :", title[:160])
