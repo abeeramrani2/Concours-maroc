@@ -2,7 +2,7 @@ import json
 import os
 import re
 import time
-from datetime import date, datetime, timezone
+from datetime import date
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -20,6 +20,7 @@ MONTHS = {
     "juin": 6, "juillet": 7, "aout": 8, "septembre": 9,
     "octobre": 10, "novembre": 11, "decembre": 12,
 }
+
 
 class CompetitionParser(HTMLParser):
     def __init__(self):
@@ -50,15 +51,42 @@ class CompetitionParser(HTMLParser):
             self.current_text = []
 
 
+class DetailTextParser(HTMLParser):
+    """Extract readable announcement text while ignoring page navigation."""
+    SKIP_TAGS = {"script", "style", "nav", "header", "footer", "noscript"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP_TAGS:
+            self.skip_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP_TAGS and self.skip_depth:
+            self.skip_depth -= 1
+
+    def handle_data(self, data):
+        if not self.skip_depth:
+            value = " ".join(data.split())
+            if value:
+                self.parts.append(value)
+
+
 def normalize(value):
     import unicodedata
-    return "".join(c for c in unicodedata.normalize("NFD", value.lower())
-                   if unicodedata.category(c) != "Mn")
+    return "".join(
+        c for c in unicodedata.normalize("NFD", value.lower())
+        if unicodedata.category(c) != "Mn"
+    )
+
 
 def deadline_is_active(text):
     normalized = normalize(text)
     match = re.search(
-        r"limite de depot\\s*:\\s*(\\d{1,2})\\s+([a-z]+)\\s+(\\d{4})",
+        r"limite de depot\s*:?\s*(\d{1,2})\s+([a-z]+)\s+(\d{4})",
         normalized
     )
     if not match:
@@ -72,33 +100,68 @@ def deadline_is_active(text):
     except ValueError:
         return True
 
+
 def get_detail_text(url):
     try:
         response = requests.get(url, headers=HEADERS, timeout=30)
         response.raise_for_status()
         parser = DetailTextParser()
         parser.feed(response.text)
-        text = re.sub(r"\\s+", " ", " ".join(parser.parts)).strip()
-        return text[:1000]
+        text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
+        return text
     except requests.RequestException as exc:
         print(f"Impossible de lire le détail de {url}: {exc}")
         return ""
 
-def translate_to_arabic(text):
-    if not text:
-        return ""
-    try:
-        response = requests.get(
-            "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "auto", "tl": "ar", "dt": "t", "q": text[:1200]},
-            timeout=25,
-        )
-        response.raise_for_status()
-        data = response.json()
-        return "".join(part[0] for part in data[0] if part and part[0]).strip()
-    except (requests.RequestException, ValueError, TypeError, IndexError) as exc:
-        print(f"Traduction arabe indisponible: {exc}")
-        return ""
+
+def extract_field(text, patterns):
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if match:
+            value = re.sub(r"\s+", " ", match.group(1)).strip(" :.-")
+            if value:
+                return value[:160]
+    return ""
+
+
+def make_message(title, url):
+    details = get_detail_text(url)
+    lines = [
+        "📢 CONCOURS DE RECRUTEMENT",
+        "",
+        f"📌 Poste : {title}",
+    ]
+
+    organisme = extract_field(details, [
+        r"(?:organisme|établissement|etablissement|administration)\s*[:：-]\s*([^.!?\n]{3,160})",
+    ])
+    ville = extract_field(details, [
+        r"(?:lieu|ville|localisation|lieu d'affectation)\s*[:：-]\s*([^,;.!?\n]{2,100})",
+    ])
+    deadline = extract_field(details, [
+        r"(?:date limite de candidature|date limite de dépôt|date limite de depot|dernier délai|dernier delai|limite de dépôt|limite de depot)\s*[:：-]?\s*([^.!?\n]{3,80})",
+    ])
+    profil = extract_field(details, [
+        r"(?:profil recherché|profil recherche|conditions d'accès|conditions d'acces|diplôme requis|diplome requis)\s*[:：-]\s*([^.!?\n]{3,160})",
+    ])
+
+    if organisme:
+        lines.append(f"🏛️ Organisme : {organisme}")
+    if profil:
+        lines.append(f"👤 Profil : {profil}")
+    if ville:
+        lines.append(f"📍 Lieu : {ville}")
+    if deadline:
+        lines.append(f"📅 Date limite : {deadline}")
+
+    lines.extend([
+        "",
+        f"🔗 Détails et candidature : {url}",
+        "",
+        "Source : Alwadifa Maroc",
+    ])
+    return "\n".join(lines)
+
 
 def telegram_send(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -111,6 +174,7 @@ def telegram_send(message):
     data = response.json()
     if not data.get("ok"):
         raise RuntimeError("Telegram a refusé l'envoi du message.")
+
 
 def main():
     if not BOT_TOKEN or not CHAT_ID:
@@ -144,13 +208,7 @@ def main():
     ][:5]
 
     for url, title in reversed(new_items):
-        message = (
-            "📢 NOUVELLE ANNONCE DE RECRUTEMENT – MAROC\\n\\n"
-            f"{title}\\n\\n"
-            f"🔗 Annonce complète :\\n{url}\\n\\n"
-            "Source : alwadifa-maroc.com"
-        )
-        telegram_send(message)
+        telegram_send(make_message(title, url))
         sent.add(url)
         print("Envoyé :", title[:160])
         time.sleep(1)
@@ -160,6 +218,7 @@ def main():
 
     if not new_items:
         print("Aucun nouveau concours actif à envoyer.")
+
 
 if __name__ == "__main__":
     main()
